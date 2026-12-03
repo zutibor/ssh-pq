@@ -24,9 +24,9 @@ run_pq() {
   rc=$?
 }
 err_line() { sed -n "${1}p" "$tmp/err"; }
-# shellcheck disable=SC2329 # called through check()
+# shellcheck disable=SC2317,SC2329 # called through check()
 err_has() { grep -qF -- "$1" "$tmp/err"; }
-# shellcheck disable=SC2329 # called through check()
+# shellcheck disable=SC2317,SC2329 # called through check()
 err_lacks() { ! err_has "$1"; }
 reports() { grep -c 'Post Quantum' "$tmp/err"; }
 

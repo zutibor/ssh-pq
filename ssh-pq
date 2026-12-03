@@ -168,6 +168,9 @@ find_real() {
   old_ifs=$IFS
   IFS=:
   for d in $PATH; do
+    # -ef (same file) is not in POSIX, but every shell ssh-pq is tested
+    # under supports it: dash, bash, busybox ash, mksh, the macOS sh.
+    # shellcheck disable=SC3013
     if [ -n "$d" ] && [ -f "$d/ssh" ] && [ -x "$d/ssh" ] && ! [ "$d/ssh" -ef "$self" ]; then
       IFS=$old_ifs
       printf '%s\n' "$d/ssh"
@@ -181,6 +184,7 @@ find_real() {
 if [ -n "${SSH_PQ_REAL:-}" ]; then
   real=$SSH_PQ_REAL
   resolved=$(command -v "$real" 2>/dev/null) || resolved=$real
+  # shellcheck disable=SC3013 # -ef: see find_real
   if [ "$resolved" -ef "$self" ]; then
     say "SSH_PQ_REAL ($real) is ssh-pq itself; point it at the real ssh, e.g. /usr/bin/ssh"
     exit 255
