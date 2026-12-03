@@ -1,0 +1,2 @@
+debug1: kex: algorithm: mlkem768x25519-sha256
+prompt without newline

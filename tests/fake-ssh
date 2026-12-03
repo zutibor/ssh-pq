@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stand-in for ssh in the unit tests. Records its arguments, replays a fixture
+# on stderr, prints FAKE_SSH_STDOUT on stdout and exits with FAKE_SSH_RC.
+printf '%s\n' "$@" >"${FAKE_SSH_ARGS:?}"
+[ -z "${FAKE_SSH_STDOUT:-}" ] || printf '%s\n' "$FAKE_SSH_STDOUT"
+[ -z "${FAKE_SSH_STDERR:-}" ] || cat "$FAKE_SSH_STDERR" >&2
+exit "${FAKE_SSH_RC:-0}"

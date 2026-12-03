@@ -1,0 +1,7 @@
+debug1: OpenSSH_10.5p1, LibreSSL 3.3.6
+debug1: Connecting to host.example [192.0.2.10] port 22.
+debug1: SSH2_MSG_KEXINIT received
+debug1: kex: algorithm: sntrup761x25519-sha512@openssh.com
+debug1: kex: host key algorithm: ssh-ed25519
+Authenticated to host.example ([192.0.2.10]:22) using "publickey".
+debug1: Entering interactive session.

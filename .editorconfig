@@ -1,0 +1,23 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[{ssh-pq,*.sh,*.bats,tests/fake-ssh}]
+# shfmt reads these
+shell_variant = posix
+switch_case_indent = true
+
+[*.bats]
+shell_variant = bats
+
+[Makefile]
+indent_style = tab
+
+[*.md]
+trim_trailing_whitespace = false

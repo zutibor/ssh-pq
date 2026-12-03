@@ -1,0 +1,66 @@
+# Check environment for ssh-pq: one OpenSSH server and two clients.
+#
+#   server        two sshd instances: port 22 offers only post-quantum key
+#                 exchanges, port 2222 only classic ones
+#   client        ssh-pq already installed (through install.sh) and aliased
+#   client-clean  ssh-pq not installed, to check the installer
+#
+# Both clients have prepared connections in ~/.ssh/config: "ssh pq-server"
+# (server:22) and "ssh classic-server" (server:2222).
+#
+#   make docker-check         run the automated checks on both clients
+#   make docker-shell         interactive shell in client
+#   make docker-shell-clean   interactive shell in client-clean
+#
+# The client key pair is generated on first start into the shared "keys"
+# volume; the server reads authorized_keys from it.
+
+name: ssh-pq
+
+x-client: &client
+  depends_on:
+    server:
+      condition: service_healthy
+  volumes:
+    - keys:/keys
+  stdin_open: true
+  tty: true
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: docker/server/Dockerfile
+    image: ssh-pq-check-server:local
+    hostname: server
+    environment:
+      PQ_KEX: mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+      CLASSIC_KEX: curve25519-sha256,ecdh-sha2-nistp256
+    volumes:
+      - keys:/keys:ro
+    healthcheck:
+      test: ["CMD-SHELL", "[ -s /run/sshd-pq.pid ] && [ -s /run/sshd-classic.pid ]"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  client:
+    <<: *client
+    build:
+      context: ..
+      dockerfile: docker/client/Dockerfile
+      target: installed
+    image: ssh-pq-check-client:local
+    hostname: client
+
+  client-clean:
+    <<: *client
+    build:
+      context: ..
+      dockerfile: docker/client/Dockerfile
+      target: clean
+    image: ssh-pq-check-client-clean:local
+    hostname: client-clean
+
+volumes:
+  keys:

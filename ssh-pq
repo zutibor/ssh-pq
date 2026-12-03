@@ -1,0 +1,313 @@
+#!/bin/sh
+# ssh-pq: ssh wrapper that reports whether a post-quantum key exchange was negotiated.
+#
+# Works on macOS, Linux and WSL; enable it with an alias: alias ssh=~/.local/bin/ssh-pq
+# A non-PQ connection is a WARNING (yellow) until the end of 2027 and an ALERT (red)
+# from 2028-01-01. Run `ssh-pq --help` for options and environment variables.
+#
+# https://github.com/zutibor/ssh-pq - MIT License
+
+version=1.0.0
+repo_url=https://github.com/zutibor/ssh-pq
+
+usage() {
+  cat <<EOF
+ssh-pq $version - ssh wrapper that reports whether the key exchange was post-quantum
+
+Usage:
+  ssh-pq [ssh options] destination [command ...]
+  ssh-pq --update      update to the latest release (checksum verified)
+  ssh-pq --version     print the ssh-pq version
+  ssh-pq --help        print this help
+
+Every argument except the three above is passed to ssh unchanged.
+
+Environment:
+  SSH_PQ_REAL            real ssh binary (default: first ssh in PATH that is not ssh-pq)
+  SSH_PQ_CRITICAL_YEAR   from this year on a non-PQ connection is an ALERT (default: 2028)
+  SSH_PQ_DOWNLOAD_URL    release download base URL, e.g. an internal mirror
+  NO_COLOR               any value disables colors
+
+Automatic updates are enabled by "auto_update=yes" in
+${XDG_CONFIG_HOME:-$HOME/.config}/ssh-pq/config (the installer asks about it).
+
+$repo_url
+EOF
+}
+
+say() { printf 'ssh-pq: %s\n' "$*" >&2; }
+
+self=$0
+case $self in /*) ;; *) self=$(pwd)/$self ;; esac
+config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/ssh-pq
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/ssh-pq
+
+# ---------------------------------------------------------------------------
+# Self-update
+# ---------------------------------------------------------------------------
+
+fetch() { # url file
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --proto '=https,file' --proto-redir '=https' --retry 2 -o "$2" "$1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$2" "$1"
+  else
+    say "curl or wget is required"
+    return 1
+  fi
+}
+
+sha256() { # file
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1"
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1"
+  else
+    openssl dgst -sha256 -r "$1"
+  fi | awk '{ print $1 }'
+}
+
+# Succeeds when version $1 is newer than version $2 (MAJOR.MINOR.PATCH).
+newer() {
+  awk -v a="$1" -v b="$2" 'BEGIN {
+    n = split(a, x, "."); split(b, y, ".")
+    for (i = 1; i <= 3; i++) {
+      if (x[i] + 0 > y[i] + 0) exit 0
+      if (x[i] + 0 < y[i] + 0) exit 1
+    }
+    exit 1
+  }'
+}
+
+update() {
+  base=${SSH_PQ_DOWNLOAD_URL:-$repo_url/releases/latest/download}
+  if [ -L "$self" ]; then
+    say "$self is a symlink, probably managed by a package manager; update it there"
+    return 1
+  fi
+  dir=$(dirname "$self")
+  if [ ! -w "$dir" ] || [ ! -w "$self" ]; then
+    say "no write permission for $self"
+    return 1
+  fi
+
+  tmp=$(mktemp -d 2>/dev/null || mktemp -d -t ssh-pq) || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 130' INT TERM
+
+  if ! fetch "$base/ssh-pq" "$tmp/ssh-pq" || ! fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"; then
+    say "download from $base failed"
+    return 1
+  fi
+  want=$(awk '$2 == "ssh-pq" || $2 == "*ssh-pq" { print $1 }' "$tmp/SHA256SUMS")
+  got=$(sha256 "$tmp/ssh-pq")
+  if [ -z "$want" ] || [ "$want" != "$got" ]; then
+    say "checksum mismatch, update refused"
+    return 1
+  fi
+  if ! sh -n "$tmp/ssh-pq"; then
+    say "downloaded script does not parse, update refused"
+    return 1
+  fi
+  new=$(sed -n 's/^version=//p' "$tmp/ssh-pq" | head -n 1)
+  if ! newer "$new" "$version"; then
+    say "ssh-pq $version is up to date"
+    return 0
+  fi
+
+  # Install next to the old file, then rename: a shell that is running the old
+  # script keeps reading the old inode.
+  if ! { cp "$tmp/ssh-pq" "$self.new.$$" && chmod 755 "$self.new.$$" && mv -f "$self.new.$$" "$self"; }; then
+    rm -f "$self.new.$$"
+    say "could not replace $self"
+    return 1
+  fi
+  say "updated $version -> $new"
+}
+
+# At most once a day, and only when enabled in the config file. Runs detached,
+# so it never delays or disturbs the ssh session.
+auto_update() {
+  grep -qx 'auto_update=yes' "$config_dir/config" 2>/dev/null || return 0
+  stamp=$state_dir/last-update-check
+  if [ -f "$stamp" ] && [ -z "$(find "$stamp" -mtime +0 2>/dev/null)" ]; then
+    return 0
+  fi
+  mkdir -p "$state_dir" 2>/dev/null && : >"$stamp" 2>/dev/null || return 0
+  ("$self" --update </dev/null >"$state_dir/update.log" 2>&1 &)
+}
+
+# ---------------------------------------------------------------------------
+# ssh-pq's own options (ssh has no long options, so these never collide)
+# ---------------------------------------------------------------------------
+
+if [ $# -eq 1 ]; then
+  case $1 in
+    --version)
+      printf 'ssh-pq %s\n' "$version"
+      exit 0
+      ;;
+    --help)
+      usage
+      exit 0
+      ;;
+    --update)
+      update
+      exit
+      ;;
+  esac
+fi
+
+# ---------------------------------------------------------------------------
+# Locate the real ssh
+# ---------------------------------------------------------------------------
+
+# The first ssh in PATH that is not this script, so that installing ssh-pq as
+# "ssh" earlier in PATH does not make it call itself.
+find_real() {
+  old_ifs=$IFS
+  IFS=:
+  for d in $PATH; do
+    if [ -n "$d" ] && [ -f "$d/ssh" ] && [ -x "$d/ssh" ] && ! [ "$d/ssh" -ef "$self" ]; then
+      IFS=$old_ifs
+      printf '%s\n' "$d/ssh"
+      return 0
+    fi
+  done
+  IFS=$old_ifs
+  return 1
+}
+
+if [ -n "${SSH_PQ_REAL:-}" ]; then
+  real=$SSH_PQ_REAL
+  resolved=$(command -v "$real" 2>/dev/null) || resolved=$real
+  if [ "$resolved" -ef "$self" ]; then
+    say "SSH_PQ_REAL ($real) is ssh-pq itself; point it at the real ssh, e.g. /usr/bin/ssh"
+    exit 255
+  fi
+else
+  real=$(find_real) || {
+    say "no ssh found in PATH; set SSH_PQ_REAL"
+    exit 255
+  }
+fi
+
+passthrough() { exec "$real" "$@"; }
+
+# ---------------------------------------------------------------------------
+# Parse the ssh command line, only to find the destination
+# ---------------------------------------------------------------------------
+
+# Host part of a destination: user@host or ssh://[user@]host[:port].
+host_of() {
+  h=$1
+  case $h in
+    ssh://*)
+      h=${h#ssh://}
+      h=${h%%/*}
+      h=${h##*@}
+      case $h in
+        \[*\]*)
+          h=${h#\[}
+          h=${h%%\]*}
+          ;;
+        *) h=${h%%:*} ;;
+      esac
+      ;;
+    *) h=${h##*@} ;; # ssh splits user and host at the last @
+  esac
+  printf '%s\n' "$h"
+}
+
+# With -v, -G, -V, -Q, -O or -f the real ssh runs untouched: its own output must
+# not be filtered, and a backgrounded ssh (-f) would keep the filter waiting.
+dest='' skip=0 endopts=0
+for a in "$@"; do
+  if [ "$skip" = 1 ]; then
+    skip=0
+    continue
+  fi
+  if [ "$endopts" = 0 ]; then
+    case $a in
+      --)
+        endopts=1
+        continue
+        ;;
+      -?*)
+        rest=${a#-}
+        while [ -n "$rest" ]; do
+          c=${rest%"${rest#?}"}
+          rest=${rest#?}
+          case $c in
+            [fGOQVv]) passthrough "$@" ;;
+            [BbcDEeFIiJLlmoPpRSWw])
+              [ -n "$rest" ] || skip=1
+              break
+              ;;
+          esac
+        done
+        continue
+        ;;
+    esac
+  fi
+  dest=$(host_of "$a")
+  break
+done
+
+auto_update
+
+# ---------------------------------------------------------------------------
+# Report
+# ---------------------------------------------------------------------------
+
+yellow='' red='' green='' bold='' reset=''
+if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then
+  esc=$(printf '\033')
+  yellow="${esc}[33m" red="${esc}[31m" green="${esc}[32m" bold="${esc}[1m" reset="${esc}[0m"
+fi
+
+critical_year=${SSH_PQ_CRITICAL_YEAR:-2028}
+case $critical_year in '' | *[!0-9]*) critical_year=2028 ;; esac
+if [ "$(date +%Y)" -ge "$critical_year" ]; then
+  level=ALERT color=$red
+else
+  level=WARNING color=$yellow
+fi
+
+# Title (bold), then the description on the next line if given; both in the status color.
+report() { # color status [description]
+  printf '%s%s⚛︎ Post Quantum %s%s\n' "$1" "$bold" "$2" "$reset"
+  [ -z "${3:-}" ] || printf '%s%s%s\n' "$1" "$3" "$reset"
+}
+
+# Reports the first key exchange only: a rekey later in the session logs the
+# same line again. OpenSSH 10.1+ prints its own three-line non-PQ warning;
+# it is replaced by ours.
+filter() {
+  reported=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+      "debug1: kex: algorithm: "*)
+        [ "$reported" = 0 ] || continue
+        reported=1
+        case ${line#"debug1: kex: algorithm: "} in
+          mlkem* | sntrup*) report "$green" OK ;;
+          *) report "$color" "$level" "Connection $dest is not post quantum secure" ;;
+        esac
+        ;;
+      "** WARNING: connection is not using a post-quantum key exchange algorithm."* | \
+        "** This session may be vulnerable to \"store now, decrypt later\" attacks."* | \
+        "** The server may need to be upgraded. See https://openssh.com/pq.html"*) ;;
+      debug* | "Authenticated to "* | "Transferred: "* | "Bytes per second: "*) ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done
+}
+
+# stdout goes straight to the terminal (fd 3), stderr through the filter, exit code via fd 4.
+{ rc=$({ {
+  "$real" -o LogLevel=DEBUG1 "$@" 2>&1 1>&3 3>&- 4>&-
+  echo $? >&4
+} |
+  filter >&2 3>&- 4>&-; } 4>&1); } 3>&1
+exit "${rc:-255}"

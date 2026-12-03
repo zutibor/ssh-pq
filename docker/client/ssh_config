@@ -1,0 +1,15 @@
+# Prepared connections to the check server.
+Host pq-server
+  HostName server
+  Port 22
+
+Host classic-server
+  HostName server
+  Port 2222
+
+Host pq-server classic-server
+  User demo
+  IdentityFile /keys/id_ed25519
+  IdentitiesOnly yes
+  BatchMode yes
+  StrictHostKeyChecking accept-new
