@@ -16,7 +16,7 @@ Thanks for helping. Bug reports and pull requests are welcome.
 
 ## Setup
 
-You need `shellcheck`, `shfmt`, `bats` (1.5 or newer), and for the
+You need `shellcheck` (CI uses 0.11.0), `shfmt` (CI uses 3.13.1), `bats` (1.5 or newer), and for the
 integration tests an OpenSSH server binary (`sshd`). On macOS:
 
 ```bash

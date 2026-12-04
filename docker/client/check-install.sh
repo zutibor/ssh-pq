@@ -17,11 +17,11 @@ check() { # description command...
   shift
   if "$@"; then pass "$d"; else fail "$d"; fi
 }
-# shellcheck disable=SC2329 # called through check()
+# shellcheck disable=SC2317,SC2329 # called through check()
 has() { grep -qF -- "$1" "$2"; }
-# shellcheck disable=SC2329 # called through check()
+# shellcheck disable=SC2317,SC2329 # called through check()
 lacks() { ! has "$1" "$2"; }
-# shellcheck disable=SC2329 # called through check()
+# shellcheck disable=SC2317,SC2329 # called through check()
 not_installed() { [ ! -e "$HOME/.local/bin/ssh-pq" ] && ! command -v ssh-pq >/dev/null 2>&1; }
 
 # Runs "ssh pq-server true" through an interactive shell of each kind, the way

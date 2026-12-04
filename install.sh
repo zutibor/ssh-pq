@@ -291,7 +291,9 @@ fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "download of $base/SHA256SUMS 
 
 want=$(awk '$2 == "ssh-pq" || $2 == "*ssh-pq" { print $1 }' "$tmp/SHA256SUMS")
 got=$(sha256 "$tmp/ssh-pq")
-[ -n "$want" ] && [ "$want" = "$got" ] || die "checksum mismatch for ssh-pq; nothing was installed"
+if [ -z "$want" ] || [ "$want" != "$got" ]; then
+  die "checksum mismatch for ssh-pq; nothing was installed"
+fi
 sh -n "$tmp/ssh-pq" || die "downloaded ssh-pq does not parse; nothing was installed"
 version=$(sed -n 's/^version=//p' "$tmp/ssh-pq" | head -n 1)
 say "  checksum verified (sha256 $got)"
