@@ -89,7 +89,7 @@ make github-setup
    git push origin v1.2.3
    ```
 
-The release workflow runs the checks again, builds `dist/` (`ssh-pq`,
+The release workflow runs all of CI again (the same `ci.yml`), builds `dist/` (`ssh-pq`,
 `install.sh`, `SHA256SUMS`), attests the build provenance, and publishes the
 GitHub release with the changelog section as its notes. Installed copies with
 automatic updates on pick it up within a day.
